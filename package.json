@@ -1,0 +1,26 @@
+{
+  "name": "ember-and-spice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EMBER & SPICE — a premium wood-fired fine dining restaurant website with reservations and a protected admin dashboard.",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev --workspace server\" \"npm run dev --workspace client\"",
+    "dev:server": "npm run dev --workspace server",
+    "dev:client": "npm run dev --workspace client",
+    "build": "npm run build --workspace client && npm run build --workspace server",
+    "start": "npm run start --workspace server",
+    "typecheck": "npm run typecheck --workspace client && npm run typecheck --workspace server",
+    "seed:admin": "npm run seed:admin --workspace server",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

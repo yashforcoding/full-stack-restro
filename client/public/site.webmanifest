@@ -1,0 +1,17 @@
+{
+  "name": "EMBER & SPICE",
+  "short_name": "Ember & Spice",
+  "description": "Wood-fired fine dining in Bandra West, Mumbai.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080706",
+  "theme_color": "#080706",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
