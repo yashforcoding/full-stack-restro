@@ -1,19 +1,33 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { config } from '../config/env.js';
+import { attachCustomer } from '../middleware/auth.js';
+import { lookupLimiter, reservationLimiter } from '../middleware/rateLimits.js';
 import { getStore } from '../store/index.js';
-import { reservationLimiter } from '../middleware/rateLimits.js';
 import { asyncHandler, ApiError } from '../utils/errors.js';
 import {
   getBookingLimits,
   isSlotInPast,
   TIME_SLOTS,
 } from '../utils/time.js';
+import { signTrackingToken, verifyTrackingToken } from '../utils/trackingToken.js';
 import {
   availabilityQuerySchema,
   createReservationSchema,
+  lookupReservationSchema,
 } from '../validation/schemas.js';
 
 export const reservationsRouter = Router();
+
+function preventCaching(res: Response) {
+  res.setHeader('Cache-Control', 'no-store');
+}
+
+function readBearerToken(req: Request): string | null {
+  const header = req.header('authorization');
+  if (!header) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match?.[1]?.trim() || null;
+}
 
 reservationsRouter.get(
   '/availability',
@@ -58,6 +72,7 @@ reservationsRouter.get(
 reservationsRouter.post(
   '/',
   reservationLimiter,
+  attachCustomer,
   asyncHandler(async (req, res) => {
     const parsed = createReservationSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -91,6 +106,8 @@ reservationsRouter.post(
       time: input.time,
       guests: input.guests,
       specialRequests: input.specialRequests,
+      // Link only to the verified session, never to an unverified email/phone.
+      customerId: req.customer?.id ?? null,
     });
 
     res.status(201).json({
@@ -106,7 +123,89 @@ reservationsRouter.post(
           guests: reservation.guests,
           status: reservation.status,
         },
+        // A capability for the success screen to poll this one reservation.
+        // It contains no contact details and is never persisted client-side.
+        trackingToken: signTrackingToken({
+          id: reservation.id,
+          reference: reservation.reference,
+        }),
       },
+    });
+  }),
+);
+
+reservationsRouter.post(
+  '/lookup',
+  lookupLimiter,
+  asyncHandler(async (req, res) => {
+    preventCaching(res);
+
+    const parsed = lookupReservationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(422).json({
+        success: false,
+        message: 'Enter your reservation reference and registered phone number.',
+        code: 'validation_error',
+        errors: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+
+    const match = await getStore().findReservationForTracking(
+      parsed.data.reference,
+      parsed.data.phone,
+    );
+
+    // One generic response for both a missing reference and a mismatched
+    // phone number, so this endpoint cannot be used to confirm that a
+    // reference exists.
+    if (!match) {
+      throw new ApiError(
+        404,
+        'We could not find a reservation matching those details. Please check and try again.',
+        'reservation_not_found',
+      );
+    }
+
+    res.json({
+      success: true,
+      data: {
+        reservation: match.reservation,
+        trackingToken: signTrackingToken({
+          id: match.id,
+          reference: match.reservation.reference,
+        }),
+      },
+    });
+  }),
+);
+
+reservationsRouter.get(
+  '/status',
+  asyncHandler(async (req, res) => {
+    preventCaching(res);
+
+    const token = readBearerToken(req);
+    const payload = token ? verifyTrackingToken(token) : null;
+    if (!payload) {
+      throw new ApiError(
+        401,
+        'Your tracking session has expired. Please verify your reservation again.',
+        'invalid_tracking_token',
+      );
+    }
+
+    const reservation = await getStore().getReservationForTracking(
+      payload.sub,
+      payload.reference,
+    );
+    if (!reservation) {
+      throw new ApiError(404, 'Reservation not found.', 'reservation_not_found');
+    }
+
+    res.json({
+      success: true,
+      data: { reservation },
     });
   }),
 );

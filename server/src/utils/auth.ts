@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 import type { Request } from 'express';
 import { config } from '../config/env.js';
-import type { AdminRecord } from '../store/types.js';
+import type { AdminRecord, CustomerRecord } from '../store/types.js';
 
 const BCRYPT_ROUNDS = 12;
 
@@ -10,6 +10,12 @@ export type AdminTokenPayload = {
   sub: string;
   email: string;
   role: 'admin';
+};
+
+export type CustomerTokenPayload = {
+  sub: string;
+  email: string;
+  role: 'customer';
 };
 
 export function hashPassword(password: string): Promise<string> {
@@ -57,6 +63,43 @@ export function verifyAdminToken(token: string): AdminTokenPayload | null {
   }
 }
 
+export function signCustomerToken(customer: CustomerRecord): string {
+  const payload: CustomerTokenPayload = {
+    sub: customer.id,
+    email: customer.email,
+    role: 'customer',
+  };
+  return jwt.sign(payload, config.jwtSecret, {
+    expiresIn: '7d',
+    issuer: config.jwtIssuer,
+    audience: config.jwtCustomerAudience,
+  });
+}
+
+export function verifyCustomerToken(token: string): CustomerTokenPayload | null {
+  try {
+    const payload = jwt.verify(token, config.jwtSecret, {
+      issuer: config.jwtIssuer,
+      audience: config.jwtCustomerAudience,
+    });
+    if (
+      typeof payload === 'string' ||
+      !payload.sub ||
+      payload.role !== 'customer' ||
+      typeof (payload as JwtPayload).email !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      sub: String(payload.sub),
+      email: String((payload as JwtPayload).email),
+      role: 'customer',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function authCookieOptions(req: Request) {
   return {
     httpOnly: true,
@@ -68,6 +111,25 @@ export function authCookieOptions(req: Request) {
 }
 
 export function clearAuthCookieOptions(req: Request) {
+  return {
+    httpOnly: true,
+    sameSite: 'strict' as const,
+    secure: req.secure,
+    path: '/',
+  };
+}
+
+export function customerAuthCookieOptions(req: Request) {
+  return {
+    httpOnly: true,
+    sameSite: 'strict' as const,
+    secure: req.secure,
+    path: '/',
+    maxAge: config.customerCookieMaxAgeMs,
+  };
+}
+
+export function clearCustomerAuthCookieOptions(req: Request) {
   return {
     httpOnly: true,
     sameSite: 'strict' as const,

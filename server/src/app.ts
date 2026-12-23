@@ -7,6 +7,8 @@ import helmet from 'helmet';
 import { config } from './config/env.js';
 import { apiLimiter } from './middleware/rateLimits.js';
 import { adminRouter } from './routes/admin.js';
+import { crmRouter } from './routes/crm.js';
+import { customerRouter } from './routes/customer.js';
 import { reservationsRouter } from './routes/reservations.js';
 import { errorHandler } from './utils/errors.js';
 import { getStore } from './store/index.js';
@@ -49,7 +51,9 @@ export function createApp() {
       methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
     }),
   );
-  app.use(express.json({ limit: '32kb' }));
+  // The public routes stay effectively tiny; the larger limit only allows a
+  // small resized profile photo on authenticated account updates.
+  app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
   app.use('/api', apiLimiter);
@@ -66,7 +70,9 @@ export function createApp() {
   });
 
   app.use('/api/reservations', reservationsRouter);
+  app.use('/api/admin/crm', crmRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/customer', customerRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({

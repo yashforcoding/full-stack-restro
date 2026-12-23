@@ -10,7 +10,10 @@ export function isAbortError(error: unknown): boolean {
 
 export function scrollToSection(id: string) {
   const element = document.getElementById(id);
-  if (!element) return;
+  if (!element) {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    return;
+  }
   const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   element.scrollIntoView({
     behavior: prefersReduced ? 'auto' : 'smooth',

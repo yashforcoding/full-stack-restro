@@ -32,6 +32,7 @@ import {
   type FormEvent,
 } from 'react';
 import { Link } from 'react-router-dom';
+import { CrmPanel } from '../../components/admin/CrmPanel';
 import { Logo } from '../../components/ui/Logo';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -41,11 +42,13 @@ import {
   getIndiaToday,
 } from '../../data/constants';
 import { usePageTitle } from '../../hooks/usePageTitle';
+import { ATTENDANCE_LABELS } from '../../lib/crm';
 import {
   api,
   ApiError,
   type PaginatedReservations,
   type Reservation,
+  type ReservationAttendance,
   type ReservationStats,
   type ReservationStatus,
 } from '../../lib/api';
@@ -53,7 +56,7 @@ import { cn, isAbortError } from '../../lib/utils';
 
 const PAGE_SIZE = 10;
 
-type Tab = 'overview' | 'reservations';
+type Tab = 'overview' | 'reservations' | 'crm';
 type StatusFilter = 'all' | ReservationStatus;
 type StoreKind = 'mongodb' | 'memory' | null;
 type ToastTone = 'success' | 'error';
@@ -221,6 +224,7 @@ export function AdminDashboard() {
   // Mutations, details, toast
   const [updatingIds, setUpdatingIds] = useState<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [crmCustomerId, setCrmCustomerId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const selected = useMemo(() => {
@@ -393,6 +397,49 @@ export function AdminDashboard() {
     [showToast],
   );
 
+  const updateAttendance = useCallback(
+    async (reservation: Reservation, attendance: ReservationAttendance) => {
+      if (reservation.attendance === attendance) return;
+      setUpdatingIds((previous) => new Set(previous).add(reservation.id));
+      try {
+        const result = await api.adminUpdateAttendance(reservation.id, attendance);
+        setTodayItems((items) =>
+          items.map((item) => (item.id === result.reservation.id ? result.reservation : item)),
+        );
+        setListData((data) =>
+          data
+            ? {
+                ...data,
+                items: data.items.map((item) =>
+                  item.id === result.reservation.id ? result.reservation : item,
+                ),
+              }
+            : data,
+        );
+        showToast(
+          'success',
+          `${result.reservation.reference} attendance marked ${ATTENDANCE_LABELS[attendance].toLowerCase()}.`,
+        );
+        setDataVersion((value) => value + 1);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return;
+        showToast(
+          'error',
+          error instanceof Error
+            ? error.message
+            : 'Attendance could not be updated. Please try again.',
+        );
+      } finally {
+        setUpdatingIds((previous) => {
+          const next = new Set(previous);
+          next.delete(reservation.id);
+          return next;
+        });
+      }
+    },
+    [showToast],
+  );
+
   const handleLogout = async () => {
     setLoggingOut(true);
     try {
@@ -416,6 +463,16 @@ export function AdminDashboard() {
     setPage(1);
     setTab('reservations');
   };
+
+  const openCustomerFromReservation = useCallback((customerId: string) => {
+    setSelectedId(null);
+    setCrmCustomerId(customerId);
+    setTab('crm');
+  }, []);
+
+  const handleOpenCustomerHandled = useCallback(() => {
+    setCrmCustomerId(null);
+  }, []);
 
   // Stats panel relies on list preview only when we already fetched; use a small dedicated
   // fetch of pending requests for the overview so quick actions work before opening the tab.
@@ -599,6 +656,7 @@ export function AdminDashboard() {
               [
                 { id: 'overview', label: 'Overview' },
                 { id: 'reservations', label: 'All reservations' },
+                { id: 'crm', label: 'Guest CRM' },
               ] as Array<{ id: Tab; label: string }>
             ).map((item) => {
               const active = tab === item.id;
@@ -1549,6 +1607,18 @@ export function AdminDashboard() {
                                     {reservation.email}
                                   </span>
                                 </button>
+                                {reservation.customer && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openCustomerFromReservation(reservation.customer!.id)
+                                    }
+                                    className="mt-1.5 inline-flex items-center gap-1.5 border border-gold/30 bg-gold/[0.05] px-2 py-1 text-[8.5px] font-medium uppercase tracking-wider2 text-gold transition-colors hover:bg-gold/15"
+                                  >
+                                    CRM · {reservation.customer.name}
+                                    <ArrowRight className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+                                  </button>
+                                )}
                               </td>
                               <td className="whitespace-nowrap px-5 py-4 align-middle">
                                 <span className="block text-[13px] font-normal tracking-wide text-cream/90">
@@ -1715,6 +1785,19 @@ export function AdminDashboard() {
                             </p>
                           )}
 
+                          {reservation.customer && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openCustomerFromReservation(reservation.customer!.id)
+                              }
+                              className="mt-3.5 inline-flex items-center gap-2 border border-gold/30 bg-gold/[0.05] px-3 py-1.5 text-[9px] font-medium uppercase tracking-wider2 text-gold transition-colors hover:bg-gold/15"
+                            >
+                              CRM profile · {reservation.customer.name}
+                              <ArrowRight className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+                            </button>
+                          )}
+
                           <div className="mt-4 flex flex-wrap items-center gap-2">
                             {STATUS_ACTIONS[reservation.status].map((action) => (
                               <button
@@ -1825,6 +1908,17 @@ export function AdminDashboard() {
             </div>
           </section>
         )}
+
+        {/* ---------------- GUEST CRM ---------------- */}
+        {tab === 'crm' && (
+          <CrmPanel
+            dataVersion={dataVersion}
+            refresh={refresh}
+            showToast={showToast}
+            openCustomerId={crmCustomerId}
+            onOpenCustomerHandled={handleOpenCustomerHandled}
+          />
+        )}
       </main>
 
       {/* Reservation detail dialog */}
@@ -1836,6 +1930,10 @@ export function AdminDashboard() {
             reduceMotion={Boolean(reduceMotion)}
             onClose={() => setSelectedId(null)}
             onUpdate={(status) => void updateStatus(selected, status)}
+            onOpenCustomer={openCustomerFromReservation}
+            onAttendanceChange={(reservation, attendance) =>
+              void updateAttendance(reservation, attendance)
+            }
           />
         )}
       </AnimatePresence>
@@ -1902,6 +2000,11 @@ interface DetailDialogProps {
   reduceMotion: boolean;
   onClose: () => void;
   onUpdate: (status: ReservationStatus) => void;
+  onOpenCustomer: (customerId: string) => void;
+  onAttendanceChange: (
+    reservation: Reservation,
+    attendance: ReservationAttendance,
+  ) => void;
 }
 
 function DetailDialog({
@@ -1910,6 +2013,8 @@ function DetailDialog({
   reduceMotion,
   onClose,
   onUpdate,
+  onOpenCustomer,
+  onAttendanceChange,
 }: DetailDialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -2017,6 +2122,53 @@ function DetailDialog({
               <Phone className="h-4 w-4 shrink-0 text-copper" strokeWidth={1.5} aria-hidden="true" />
               <span className="min-w-0 truncate">{reservation.phone}</span>
             </a>
+          </div>
+
+          {reservation.customer && (
+            <button
+              type="button"
+              onClick={() => onOpenCustomer(reservation.customer!.id)}
+              className="mt-4 flex w-full items-center justify-between gap-3 border border-gold/30 bg-gold/[0.05] px-4 py-3 text-left transition-colors hover:bg-gold/10"
+            >
+              <span className="min-w-0">
+                <span className="block text-[8.5px] font-medium uppercase tracking-ultra text-smoke">
+                  Linked guest CRM profile
+                </span>
+                <span className="mt-1 block truncate font-serif text-[1.2rem] font-medium text-cream">
+                  {reservation.customer.name}
+                </span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-gold" strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          )}
+
+          <div className="mt-6 rounded-none border border-white/10 bg-ink/35 px-4 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[9px] font-medium uppercase tracking-ultra text-smoke">
+                  Attendance
+                </p>
+                <p className="mt-1 text-[11px] font-light text-smoke/70">
+                  Confirmed never implies visited — record actual attendance after service.
+                </p>
+              </div>
+              <select
+                value={reservation.attendance}
+                disabled={busy}
+                onChange={(event) =>
+                  onAttendanceChange(
+                    reservation,
+                    event.target.value as ReservationAttendance,
+                  )
+                }
+                className="admin-input select-arrow h-10 w-[160px] text-[11.5px]"
+                aria-label="Reservation attendance"
+              >
+                <option value="unrecorded">Not recorded</option>
+                <option value="visited">Visited</option>
+                <option value="no_show">No-show</option>
+              </select>
+            </div>
           </div>
 
           <div className="mt-6">

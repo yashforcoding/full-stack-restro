@@ -9,9 +9,12 @@ import {
   MapPin,
   Phone,
   RotateCcw,
+  UserRound,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { Link } from 'react-router-dom';
+import { useCustomerAuth } from '../../context/CustomerAuthContext';
 import {
   formatDateLong,
   formatTimeLabel,
@@ -74,6 +77,7 @@ export function Reservation() {
     useState<AvailabilityStatus>('idle');
   const [availabilityRefreshKey, setAvailabilityRefreshKey] = useState(0);
   const reduceMotion = useReducedMotion();
+  const { customer } = useCustomerAuth();
 
   const {
     register,
@@ -97,6 +101,13 @@ export function Reservation() {
 
   const today = getIndiaToday();
   const maxDate = getMaxBookingDate();
+
+  useEffect(() => {
+    if (!customer) return;
+    setValue('name', customer.name, { shouldValidate: false });
+    setValue('email', customer.email, { shouldValidate: false });
+    setValue('phone', customer.phone, { shouldValidate: false });
+  }, [customer, setValue]);
 
   const slotMap = useMemo(
     () => new Map((slots ?? []).map((slot) => [slot.time, slot])),
@@ -235,7 +246,16 @@ export function Reservation() {
   const focusNameOnFormMount = useRef(false);
 
   const handleReset = () => {
-    reset(DEFAULT_VALUES);
+    reset(
+      customer
+        ? {
+            ...DEFAULT_VALUES,
+            name: customer.name,
+            email: customer.email,
+            phone: customer.phone,
+          }
+        : DEFAULT_VALUES,
+    );
     setSlots(null);
     setAvailabilityStatus('idle');
     focusNameOnFormMount.current = true;
@@ -494,18 +514,33 @@ export function Reservation() {
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleReset}
-                      className="btn-outline group mt-8 w-full sm:w-auto"
-                    >
-                      <RotateCcw
-                        className="h-4 w-4 transition-transform duration-500 ease-luxe group-hover:-rotate-45"
-                        strokeWidth={1.5}
-                        aria-hidden="true"
-                      />
-                      Make another request
-                    </button>
+                    <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
+                      <button
+                        type="button"
+                        onClick={handleReset}
+                        className="btn-outline group w-full sm:w-auto"
+                      >
+                        <RotateCcw
+                          className="h-4 w-4 transition-transform duration-500 ease-luxe group-hover:-rotate-45"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                        Make another request
+                      </button>
+                      {customer && (
+                        <Link
+                          to="/account"
+                          className="btn-primary group w-full sm:w-auto"
+                        >
+                          View in My Account
+                          <ArrowUpRight
+                            className="h-4 w-4 transition-transform duration-500 ease-luxe group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </Link>
+                      )}
+                    </div>
                   </motion.div>
                 ) : (
                   <motion.form
@@ -529,6 +564,27 @@ export function Reservation() {
                         Fields marked * are required
                       </p>
                     </div>
+
+                    {customer && (
+                      <div className="mt-6 flex items-start gap-3 border border-gold/25 bg-gold/[0.05] px-4 py-3 text-[12.5px] font-light leading-relaxed text-cream/75">
+                        <UserRound
+                          className="mt-0.5 h-4 w-4 shrink-0 text-gold"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                        <p>
+                          Booking as <span className="text-cream">{customer.name}</span>. This
+                          request will be saved to your account and appear in{' '}
+                          <Link
+                            to="/account"
+                            className="text-gold underline decoration-gold/40 underline-offset-4 transition-colors hover:text-cream"
+                          >
+                            My Account
+                          </Link>
+                          .
+                        </p>
+                      </div>
+                    )}
 
                     {errors.root?.message && (
                       <div

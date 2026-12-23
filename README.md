@@ -7,8 +7,12 @@ those requests.
 
 - **Public site:** `/` — hero, brand story, signature menu with live category filters,
   gallery with lightbox, chef & experience, reservation form, footer.
+- **Customer accounts:** `/account` (sign in at `/account/login`, register at
+  `/account/register`) — profile details, optional consented preferences, linked reservation
+  history, status tracking and a secure claim request flow for past guest bookings.
 - **Admin desk:** `/admin` (login at `/admin/login`) — overview, reservation queue,
-  searchable/filterable reservation book, status updates, sign out.
+  searchable/filterable reservation book, attendance controls, a full Guest CRM with real
+  customer analytics, segmentation, private notes/tags, claim approvals and account erasure.
 
 ## Stack
 
@@ -49,6 +53,60 @@ hosting in production).
   locally composed `og-image.jpg`, `Restaurant` JSON-LD structured data, semantic landmarks,
   skip link, visible focus styles and descriptive `alt` text on every image.
 
+### Customer accounts
+- Registration with name, email, phone and password; Zod validation, duplicate-email
+  prevention (case-insensitive) and bcrypt hashing (12 rounds). Password hashes are never
+  returned by any API.
+- Login/logout/current-user/session APIs using a **separate** `httpOnly`, `SameSite=Strict`
+  cookie (`es_customer_session`, 7 days, `Secure` over HTTPS) and a customer-scoped JWT
+  audience. Admin and customer sessions are completely independent and cannot be swapped.
+- My Account page: profile details, reservation counts (total / pending / confirmed /
+  rejected), status filters, and each reservation's reference, date, time, guests, special
+  requests and current status. Protected route redirects guests to sign in and back again.
+- Sign In and Create Account pages plus Account navigation in the navbar (desktop and mobile
+  drawer), all matching the luxury dark/copper design and mobile layout.
+- Signed-in customers are prefilled on the reservation form; new reservations are linked to
+  the authenticated customer's ID by the server. Guest reservations still work unchanged and
+  old guest bookings are never auto-claimed by email or phone.
+- Optional, consent-gated profile preferences in My Account: resized profile photo (validated
+  URL or small `data:image/(png|jpeg|webp)` payload), birthday, anniversary, preferred
+  seating, favourite cuisine, dietary preferences and allergies. Withdrawing consent clears
+  all voluntary fields; the customer-facing API never returns admin notes or tags.
+- Secure **guest reservation claim** flow: a signed-in customer submits a reservation
+  reference and the phone number used on that booking. Only unlinked, non-declined
+  reservations are eligible; the claim becomes `pending` and is linked only after an
+  administrator approves it. Duplicate pending claims are prevented by a partial unique
+  MongoDB index.
+
+### Guest CRM (admin)
+- Dedicated **Guest CRM** tab in the admin desk: total registered guests, new this month,
+  repeat guests (2+ non-declined bookings), manually tagged VIPs, upcoming-reservation
+  guests, recent registrations, upcoming celebrations and pending claim requests.
+- Custom SVG/CSS/Framer Motion charts (no charting dependency): six-month registration
+  trend, new-vs-returning split, reservation trends by status and segmentation bars. All
+  values are computed from real customer and reservation records — no invented spend or
+  visit history.
+- Customer profile view: contact details, voluntary preferences, latest/upcoming
+  reservation, total/pending/confirmed/declined/visited/no-show counts, preferred seating,
+  dietary notes and allergies, previous special requests, internal admin notes and manual
+  tags (`Regular`, `VIP`, `New Customer`, `Special Occasion`).
+- Explicit attendance tracking (`unrecorded` / `visited` / `no_show`) on reservations.
+  Confirmed bookings are never assumed to be visits; attendance is recorded separately by
+  staff after service.
+- Derived segments: **New** (registered within 30 days), **Regular** (3+ non-declined
+  bookings or 2+ marked visits), **VIP** (manual tag), **Inactive** (account older than 90
+  days with no booking in 180 days) and **Celebration** (birthday/anniversary in the next 30
+  days).
+- Searchable/filterable/sortable directory: name/email/phone search, tag filter,
+  new/returning filter (zero vs 1+ non-declined bookings), registration date range, sort by
+  recent / latest reservation / name, and pagination (10 per page).
+- Reservation book integration: linked reservations show the customer summary and can jump
+  straight to the CRM profile; guest reservations remain untouched until a claim is approved.
+- Privacy controls: admin-only notes/tags, account **anonymize** (redact all personal fields,
+  clear notes/tags, invalidate password, detach reservations, delete claims) and **delete**
+  (remove account, detach reservations, delete claims) while retaining unlinked reservation
+  records for service-history retention.
+
 ### Admin reservation desk
 - Server-side authentication only: `POST /api/admin/login` checks a bcrypt hash, then sets a
   short-lived JWT (2 hours) in an `httpOnly`, `SameSite=Strict` cookie (`es_admin_session`,
@@ -74,7 +132,19 @@ hosting in production).
 
 - Passwords hashed with bcrypt (12 rounds). The JWT secret and admin password come from
   environment variables.
-- Request bodies validated with Zod on every write route; body size capped at 32 kB.
+- Request bodies validated with Zod on every write route; body size capped at 1 MB to allow
+  small resized profile photos on authenticated account updates. Profile photos accept only
+  `http(s)` URLs or small `data:image/(png|jpeg|webp);base64` payloads (≤ 650,000 chars).
+- Optional preference fields are stored only with explicit personalization consent;
+  withdrawing consent clears those fields. Admin notes and tags are never exposed by any
+  customer-facing endpoint.
+- CRM endpoints are mounted under `/api/admin/crm` behind `requireAdmin` (admin cookie only);
+  customer endpoints only ever read/write the signed-in customer's own records (IDOR
+  prevented by using the session subject, never a supplied customer id). Account
+  anonymization/deletion invalidates existing customer sessions.
+- Guest claims require a matching booking reference + phone number at submission time, but
+  linking still requires admin approval and only applies to unlinked non-declined
+  reservations. New reservations are linked only from the verified customer cookie.
 - **Reservation rules** (India Standard Time, `Asia/Kolkata`):
   - Dates accepted from today up to **90 days** ahead.
   - 16 seating slots per day: lunch 12:00–14:30, dinner 18:00–22:30
@@ -87,7 +157,12 @@ hosting in production).
 - **Rate limits** (`server/src/middleware/rateLimits.ts`):
   - `POST /api/admin/login` — 10 failed attempts per 15 min per IP (successful logins don't
     count).
+  - `POST /api/customer/login` — 10 failed attempts per 15 min per IP.
+  - `POST /api/customer/register` — 10 account creation attempts per 15 min per IP.
+  - `POST /api/customer/claims` — 10 claim attempts per 15 min per IP.
   - `POST /api/reservations` — 30 requests per 15 min per IP.
+  - CRM writes (`PATCH` customers/tags/attendance/claims, `POST` erase) — 200 per 15 min per
+    IP.
   - All `/api` routes — 500 requests per 15 min per IP.
 - **Public API responses are minimal:** creating a reservation returns only
   `{ reference, name, date, time, guests, status }`; email, phone and special requests are
@@ -99,6 +174,26 @@ hosting in production).
   labelled in-memory store so the app still runs. In production (`NODE_ENV=production`)
   the server **fails closed** without a real `MONGODB_URI` and a `JWT_SECRET` of at least
   32 characters.
+
+### Data model (CRM additions)
+
+- **Customer** (`server/src/models/Customer.ts`): added optional `profilePhoto`,
+  `dateOfBirth`, `anniversary`, `dietaryPreferences`, `foodAllergies`,
+  `favouriteCuisine`, `preferredSeating`, `personalizationConsent`,
+  `personalizationConsentAt`; internal `adminNotes` and `tags` (enum `Regular`, `VIP`,
+  `New Customer`, `Special Occasion`); `anonymizedAt`. Indexes on `createdAt`, `tags` and
+  `anonymizedAt`; `email` remains unique/lowercased and `passwordHash` is `select: false`.
+- **Reservation** (`server/src/models/Reservation.ts`): `customerId` links a verified
+  customer account; `attendance` (`unrecorded` default / `visited` / `no_show`) records
+  actual attendance separately from status. Indexes support customer history and
+  attendance queries.
+- **ReservationClaim** (`server/src/models/ReservationClaim.ts`): `reservationId`,
+  `reference`, `customerId`, `status` (`pending` / `approved` / `rejected`), reviewer fields
+  and timestamps. Indexes on `reservationId`, `customerId`, `status`, plus a **partial unique
+  index** on `reservationId` where `status: 'pending'` to prevent duplicate pending claims.
+- **MemoryStore** and **MongoStore** both implement the extended `DataStore` contract
+  (CRM directory/filters/metrics/segments/overview, claims, attendance, admin updates and
+  erasure).
 
 ## Local development
 
@@ -209,13 +304,31 @@ All responses use `{ "success": true, "data": ... }` or
 | `GET` | `/api/health` | Public | Service status and active store mode (`mongodb` / `memory`). |
 | `GET` | `/api/reservations/availability?date=YYYY-MM-DD` | Public | Slot availability for the date (16 slots, `available`, `remaining`, reason when closed). |
 | `GET` | `/api/reservations/slots` | Public | Supported seating slots / booking window metadata. |
-| `POST` | `/api/reservations` | Public (rate-limited) | Create a reservation request (`pending`). Returns `{ reference, name, date, time, guests, status }`. |
+| `POST` | `/api/reservations` | Public (rate-limited) | Create a reservation request (`pending`). Links only from the verified customer cookie. Returns `{ reference, name, date, time, guests, status }`. |
+| `POST` | `/api/customer/register` | Public (rate-limited) | Create a customer account and set `es_customer_session` cookie. Optional profile fields require `personalizationConsent: true`. |
+| `POST` | `/api/customer/login` | Public (rate-limited) | Validate customer credentials, set `es_customer_session` cookie. |
+| `POST` | `/api/customer/logout` | Public | Clear the customer session cookie. |
+| `GET` | `/api/customer/session` | Public | Current customer or `null` (used to hydrate the navbar). |
+| `GET` | `/api/customer/me` | Customer cookie | Current customer profile (no admin notes/tags). |
+| `PATCH` | `/api/customer/me` | Customer cookie | Update own voluntary profile preferences/photo; `personalizationConsent: false` clears them. |
+| `GET` | `/api/customer/reservations` | Customer cookie | All reservations linked to the signed-in customer. |
+| `GET` | `/api/customer/claims` | Customer cookie | The signed-in customer's own reservation claim requests. |
+| `POST` | `/api/customer/claims` | Customer cookie (rate-limited) | Request to claim an unlinked non-declined guest reservation by reference + booking phone. Creates a `pending` claim; does not link until admin approval. |
 | `POST` | `/api/admin/login` | Public (rate-limited) | Validate credentials, set `es_admin_session` cookie. |
 | `POST` | `/api/admin/logout` | Public | Clear the session cookie. |
 | `GET` | `/api/admin/me` | Admin cookie | Current administrator profile. |
 | `GET` | `/api/admin/stats` | Admin cookie | Overview: totals, today's service, 7-day cover series. |
-| `GET` | `/api/admin/reservations` | Admin cookie | Paginated list. Query: `page`, `limit`, `status` (`all`/`pending`/`confirmed`/`rejected`), `date`, `search`. |
+| `GET` | `/api/admin/reservations` | Admin cookie | Paginated list with linked customer summary and attendance. Query: `page`, `limit`, `status` (`all`/`pending`/`confirmed`/`rejected`), `date`, `search`. |
 | `PATCH` | `/api/admin/reservations/:id/status` | Admin cookie | Set status to `pending`, `confirmed` or `rejected`. |
+| `PATCH` | `/api/admin/reservations/:id/attendance` | Admin cookie (rate-limited) | Set attendance to `unrecorded`, `visited` or `no_show`. |
+| `GET` | `/api/admin/crm/overview` | Admin cookie | CRM totals, segments, six-month registration/reservation trends, new-vs-returning, recent customers, celebrations and pending claims. |
+| `GET` | `/api/admin/crm/customers` | Admin cookie | Paginated customer directory. Query: `search`, `name`, `email`, `phone`, `tag`, `type` (`all`/`new`/`returning`), `registeredFrom`, `registeredTo`, `sort` (`recent`/`latest_reservation`/`name`), `page`, `limit`. |
+| `GET` | `/api/admin/crm/customers/:id` | Admin cookie | Full CRM profile: details, preferences, notes, tags, metrics, segments, reservation history, claims. |
+| `PATCH` | `/api/admin/crm/customers/:id` | Admin cookie (rate-limited) | Update preferences, profile photo, dates, private notes and tags. |
+| `PATCH` | `/api/admin/crm/customers/:id/tags` | Admin cookie (rate-limited) | Replace manual tags (`Regular`, `VIP`, `New Customer`, `Special Occasion`). |
+| `POST` | `/api/admin/crm/customers/:id/erase` | Admin cookie (rate-limited) | `{ mode: "anonymize" | "delete" }` — redact/delete the account, detach reservations and delete claims. |
+| `GET` | `/api/admin/crm/claims` | Admin cookie | Pending guest-reservation claim requests with customer and reservation summaries. |
+| `PATCH` | `/api/admin/crm/claims/:id` | Admin cookie (rate-limited) | `{ decision: "approve" | "reject" }` — approve links the reservation atomically if still eligible. |
 
 Admin requests must include the session cookie (the browser does this automatically;
 `curl` needs `-c cookies.txt` on login and `-b cookies.txt` afterwards).
@@ -244,19 +357,25 @@ curl -s http://localhost:4600/api/admin/stats -b /tmp/es-cookies.txt
 │       ├── components/sections/   # Hero, Story, SignatureMenu, Gallery, Chef, Reservation, …
 │       ├── components/ui/         # Reveal, buttons and shared primitives
 │       ├── context/AuthContext.tsx
+│       ├── context/CustomerAuthContext.tsx
 │       ├── data/                  # Menu, gallery, constants (hours, slots, nav)
 │       ├── lib/api.ts             # Typed fetch client + ApiError
+│       ├── components/admin/      # CrmPanel, CrmCharts, CustomerProfileDialog
+│       ├── components/account/    # ProfilePreferencesCard, ClaimReservationsCard
+│       ├── lib/crm.ts             # Segment/tag/attendance display helpers
+│       ├── lib/image.ts           # Browser-side profile photo downscaling
+│       ├── pages/account/         # SignInPage, RegisterPage, AccountPage
 │       └── pages/admin/           # AdminLoginPage, AdminDashboard
 ├── server/
 │   ├── .env.example               # Environment template
 │   └── src/
 │       ├── app.ts                 # Express app: Helmet, CORS, routes, static hosting
 │       ├── config/env.ts          # Env parsing & production guards
-│       ├── middleware/            # auth (requireAdmin), rate limits
-│       ├── models/                # Mongoose Admin + Reservation schemas
-│       ├── routes/                # reservations.ts, admin.ts
+│       ├── middleware/            # auth (requireAdmin, requireCustomer, attachCustomer), rate limits
+│       ├── models/                # Mongoose Admin, Customer, Reservation + ReservationClaim schemas
+│       ├── routes/                # reservations.ts, admin.ts, customer.ts, crm.ts
 │       ├── store/                 # DataStore interface, MongoStore, MemoryStore
-│       ├── utils/                 # auth, time slots/IST dates, errors, references
+│       ├── utils/                 # auth, time, errors, references, phone, crm metrics
 │       └── validation/schemas.ts  # Zod request schemas
 ├── scripts/smoke.mjs              # API smoke test
 └── README.md
@@ -280,9 +399,15 @@ curl -s http://localhost:4600/api/admin/stats -b /tmp/es-cookies.txt
 
 - `npm run typecheck` — client and server clean.
 - `npm run build` — client bundle (public site + code-split admin chunks) and server compile.
-- `npm run smoke` — API smoke suite (`scripts/smoke.mjs`, 65 passing checks): health, validation, availability,
+- `npm run smoke` — API smoke suite (`scripts/smoke.mjs`, 149 passing checks): health, validation, availability,
   reservation creation, slot capacity guard (6 tables/slot, 7th rejected, reopening after
-  decline), admin auth, stats, filtering/search/pagination, status transitions, logout.
+  decline), admin auth, customer registration/login/logout, duplicate-email prevention,
+  admin/customer session isolation, account reservation linking and cross-account isolation,
+  consented profile preferences/photo/consent withdrawal, CRM admin-only access,
+  segmentation/trends/metrics, search/filter/sort/pagination, admin notes/tags, attendance
+  transitions, secure claim submission/approval/rejection/duplicate/link guards, consent
+  withdrawal, anonymize/delete erasure and session invalidation, stats,
+  filtering/search/pagination, status transitions, logout.
 - End-to-end browser checks in headless Chrome at desktop (1440×900), tablet (820×1180) and
   mobile (390×844): metadata/OG/JSON-LD, exact hero copy, all local images loaded with alt
   text, nav + mobile drawer, menu filters and prices, lightbox keyboard controls, reservation
@@ -324,4 +449,18 @@ Fonts are self-hosted through Fontsource under the SIL Open Font License
   durable reservations and admin accounts.
 - The reservation flow records a request (`pending`); it does not send confirmation emails or
   SMS. Staff confirm or decline each request from the admin desk.
-- No online payments, table-layout engine or customer accounts are included by design.
+- No online payments or table-layout engine are included. Customer accounts cover
+  registration, sign-in, profile details, optional consented preferences, viewing linked
+  reservations and claiming eligible guest bookings; password reset and customer-initiated
+  cancellation/modification are not included.
+- CRM analytics are computed on read from the real customer/reservation collections (no
+  cached warehouse). The smoke suite ran against the development in-memory store; the
+  MongoDB store implements the same contract and was typechecked/built, but should be
+  integration-tested against a staging MongoDB cluster before launch.
+- Profile photos are stored inline as small resized data URLs (or valid image URLs), not in
+  external object storage; customers cannot upload arbitrary large files.
+- Erasing an account retains unlinked reservation records for service-history retention;
+  anonymization keeps a non-discoverable placeholder row excluded from the active CRM
+  directory.
+- No new environment variables were added for CRM; existing `MONGODB_URI`, `JWT_SECRET`,
+  `ADMIN_EMAIL`/`ADMIN_PASSWORD`, `CLIENT_ORIGIN` and `ALLOW_MEMORY_DB` settings cover it.

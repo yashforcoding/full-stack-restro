@@ -22,9 +22,9 @@ export function Footer() {
       <div className="container-shell relative">
         <div className="grid gap-12 py-16 sm:grid-cols-2 lg:grid-cols-12 lg:gap-8 lg:py-20">
           <div className="sm:col-span-2 lg:col-span-5">
-            <a href="#top" aria-label="Ember & Spice — back to top" className="inline-block">
+            <Link to="/" aria-label="Ember & Spice — back to top" className="inline-block">
               <Logo showTagline={false} />
-            </a>
+            </Link>
             <p className="mt-6 max-w-sm font-serif text-[1.55rem] font-light italic leading-[1.35] text-cream/75">
               Fire, flavour and a little theatre — served nightly in Bandra West.
             </p>
@@ -55,12 +55,12 @@ export function Footer() {
             <ul className="mt-5 space-y-3">
               {FOOTER_LINKS.map((link) => (
                 <li key={link.id}>
-                  <a
-                    href={link.href}
+                  <Link
+                    to={`/${link.href}`}
                     className="link-underline pb-0.5 text-sm font-light text-cream/65 transition-colors hover:text-cream"
                   >
                     {link.label}
-                  </a>
+                  </Link>
                 </li>
               ))}
             </ul>

@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { config } from '../config/env.js';
 import { requireAdmin } from '../middleware/auth.js';
-import { loginLimiter } from '../middleware/rateLimits.js';
+import { crmWriteLimiter, loginLimiter } from '../middleware/rateLimits.js';
+import { notifyReservationStatusChange } from '../services/reservationNotifications.js';
 import { getStore } from '../store/index.js';
 import {
   authCookieOptions,
@@ -13,6 +14,7 @@ import { asyncHandler, ApiError, zodDetails } from '../utils/errors.js';
 import {
   adminLoginSchema,
   adminReservationsQuerySchema,
+  reservationAttendanceSchema,
   updateStatusSchema,
 } from '../validation/schemas.js';
 
@@ -120,14 +122,58 @@ adminRouter.patch(
       );
     }
 
-    const updated = await getStore().updateReservationStatus(
+    const transition = await getStore().updateReservationStatus(
       req.params.id,
       parsed.data.status,
     );
-    if (!updated) {
+    if (!transition) {
       throw new ApiError(404, 'Reservation not found.', 'not_found');
     }
 
-    res.json({ success: true, data: { reservation: updated } });
+    // Email only after the database has accepted the transition. The status is
+    // already durable at this point, so an SMTP failure is reported alongside
+    // the successful update rather than failing the request.
+    const notification = transition.changed
+      ? await notifyReservationStatusChange(
+          transition.reservation,
+          transition.previousStatus,
+          parsed.data.status,
+        )
+      : 'skipped';
+
+    res.json({
+      success: true,
+      data: {
+        reservation: transition.reservation,
+        changed: transition.changed,
+        notification,
+      },
+    });
+  }),
+);
+
+adminRouter.patch(
+  '/reservations/:id/attendance',
+  requireAdmin,
+  crmWriteLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = reservationAttendanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new ApiError(
+        422,
+        'Choose a valid attendance status.',
+        'validation_error',
+      );
+    }
+
+    const reservation = await getStore().updateReservationAttendance(
+      req.params.id,
+      parsed.data.attendance,
+    );
+    if (!reservation) {
+      throw new ApiError(404, 'Reservation not found.', 'not_found');
+    }
+
+    res.json({ success: true, data: { reservation } });
   }),
 );

@@ -1,6 +1,8 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { useCustomerAuth } from '../../context/CustomerAuthContext';
 import { NAV_LINKS, RESTAURANT } from '../../data/constants';
 import { cn } from '../../lib/utils';
 import { Logo } from '../ui/Logo';
@@ -10,6 +12,9 @@ export function Navbar() {
   const [open, setOpen] = useState(false);
   const [activeSection, setActiveSection] = useState('');
   const reduceMotion = useReducedMotion();
+  const location = useLocation();
+  const { customer } = useCustomerAuth();
+  const isHome = location.pathname === '/';
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 36);
@@ -35,7 +40,7 @@ export function Navbar() {
 
     sections.forEach((section) => observer.observe(section));
     return () => observer.disconnect();
-  }, []);
+  }, [isHome]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +71,7 @@ export function Navbar() {
         transition={{ duration: 0.9, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
         className={cn(
           'fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,box-shadow] duration-500',
-          scrolled || open
+          scrolled || open || !isHome
             ? 'glass-dark border-b border-white/[0.08] shadow-[0_12px_40px_rgba(0,0,0,0.28)]'
             : 'border-b border-transparent bg-transparent',
         )}
@@ -74,25 +79,36 @@ export function Navbar() {
         <div
           className={cn(
             'container-shell flex items-center justify-between transition-[height] duration-500',
-            scrolled ? 'h-[70px]' : 'h-[82px] lg:h-[96px]',
+            scrolled || !isHome ? 'h-[70px]' : 'h-[82px] lg:h-[96px]',
           )}
         >
-          <a
-            href="#top"
-            aria-label="Ember & Spice — back to top"
-            onClick={() => setOpen(false)}
-            className="shrink-0"
-          >
-            <Logo showTagline={!scrolled} />
-          </a>
+          {isHome ? (
+            <a
+              href="#top"
+              aria-label="Ember & Spice — back to top"
+              onClick={() => setOpen(false)}
+              className="shrink-0"
+            >
+              <Logo showTagline={!scrolled} />
+            </a>
+          ) : (
+            <Link
+              to="/"
+              aria-label="Ember & Spice — home"
+              onClick={() => setOpen(false)}
+              className="shrink-0"
+            >
+              <Logo showTagline={false} />
+            </Link>
+          )}
 
           <nav aria-label="Primary" className="hidden items-center gap-8 lg:flex xl:gap-10">
             {NAV_LINKS.map((link) => {
-              const isActive = activeSection === link.id;
+              const isActive = isHome && activeSection === link.id;
               return (
-                <a
+                <Link
                   key={link.id}
-                  href={link.href}
+                  to={`/#${link.id}`}
                   className={cn(
                     'group relative py-2 text-[10.5px] font-medium uppercase tracking-wider2 transition-colors duration-300',
                     isActive ? 'text-gold' : 'text-cream/70 hover:text-cream',
@@ -106,20 +122,30 @@ export function Navbar() {
                       isActive ? 'w-full' : 'w-0 group-hover:w-full',
                     )}
                   />
-                </a>
+                </Link>
               );
             })}
           </nav>
 
-          <div className="hidden items-center gap-6 lg:flex">
+          <div className="hidden items-center gap-5 lg:flex xl:gap-6">
             <a
               href={RESTAURANT.phoneHref}
               className="hidden text-[10.5px] font-medium uppercase tracking-wider2 text-cream/60 transition-colors hover:text-gold xl:inline-block"
             >
               {RESTAURANT.phoneDisplay}
             </a>
-            <a
-              href="#reserve"
+            <Link
+              to={customer ? '/account' : '/account/login'}
+              className={cn(
+                'inline-flex min-h-[40px] items-center gap-2 text-[10.5px] font-medium uppercase tracking-wider2 transition-colors duration-300',
+                customer ? 'text-gold hover:text-cream' : 'text-cream/70 hover:text-gold',
+              )}
+            >
+              <UserRound className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              {customer ? 'Account' : 'Sign in'}
+            </Link>
+            <Link
+              to="/#reserve"
               className="group inline-flex items-center gap-2 border border-gold/55 px-5 py-3 text-[10px] font-medium uppercase tracking-wider2 text-gold transition-colors duration-500 hover:bg-gold hover:text-ink"
             >
               Reserve a table
@@ -128,7 +154,7 @@ export function Navbar() {
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
-            </a>
+            </Link>
           </div>
 
           <button
@@ -186,10 +212,8 @@ export function Navbar() {
 
               <nav aria-label="Mobile" className="flex flex-col">
                 {NAV_LINKS.map((link, index) => (
-                  <motion.a
+                  <motion.div
                     key={link.id}
-                    href={link.href}
-                    onClick={() => setOpen(false)}
                     initial={reduceMotion ? false : { opacity: 0, y: 26 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{
@@ -197,15 +221,20 @@ export function Navbar() {
                       duration: 0.7,
                       ease: [0.22, 1, 0.36, 1],
                     }}
-                    className="group flex items-baseline justify-between border-b border-white/10 py-5"
                   >
-                    <span className="font-serif text-[2.6rem] font-light leading-none tracking-tight text-cream transition-colors duration-300 group-hover:text-gold sm:text-5xl">
-                      {link.label}
-                    </span>
-                    <span className="font-sans text-[10px] tracking-ultra text-smoke">
-                      0{index + 1}
-                    </span>
-                  </motion.a>
+                    <Link
+                      to={`/#${link.id}`}
+                      onClick={() => setOpen(false)}
+                      className="group flex items-baseline justify-between border-b border-white/10 py-5"
+                    >
+                      <span className="font-serif text-[2.6rem] font-light leading-none tracking-tight text-cream transition-colors duration-300 group-hover:text-gold sm:text-5xl">
+                        {link.label}
+                      </span>
+                      <span className="font-sans text-[10px] tracking-ultra text-smoke">
+                        0{index + 1}
+                      </span>
+                    </Link>
+                  </motion.div>
                 ))}
               </nav>
 
@@ -215,14 +244,60 @@ export function Navbar() {
                 transition={{ delay: 0.4, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
                 className="mt-9"
               >
-                <a
-                  href="#reserve"
+                <div className="mb-6 grid gap-3">
+                  {customer ? (
+                    <Link
+                      to="/account"
+                      onClick={() => setOpen(false)}
+                      className="inline-flex min-h-[48px] items-center justify-between border border-gold/45 px-5 text-[10px] font-medium uppercase tracking-wider2 text-gold transition-colors hover:bg-gold/10"
+                    >
+                      <span>
+                        My account · {customer.name.trim().split(/\s+/)[0]}
+                      </span>
+                      <UserRound
+                        className="h-4 w-4"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                    </Link>
+                  ) : (
+                    <>
+                      <Link
+                        to="/account/login"
+                        onClick={() => setOpen(false)}
+                        className="btn-outline min-h-[48px] w-full py-3.5"
+                      >
+                        <UserRound
+                          className="h-4 w-4"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                        Sign in
+                      </Link>
+                      <Link
+                        to="/account/register"
+                        onClick={() => setOpen(false)}
+                        className="btn-primary min-h-[48px] w-full py-3.5"
+                      >
+                        Create account
+                        <ArrowUpRight
+                          className="h-4 w-4"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    </>
+                  )}
+                </div>
+
+                <Link
+                  to="/#reserve"
                   onClick={() => setOpen(false)}
                   className="btn-primary w-full"
                 >
                   Reserve a table
                   <ArrowUpRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                </a>
+                </Link>
                 <div className="mt-7 flex flex-col gap-1.5 text-sm font-light text-smoke">
                   <a href={RESTAURANT.phoneHref} className="transition-colors hover:text-gold">
                     {RESTAURANT.phoneDisplay}
